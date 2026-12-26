@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Türkisch-Karteikarten</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f2f6f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d1718" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Türkisch">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="format-detection" content="telephone=no">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+
+<main>
+  <!-- Start -->
+  <section id="v-start" class="ansicht">
+    <h1>Türkisch lernen</h1>
+    <div id="update" class="hinweis" hidden>
+      <p>Eine neue Version ist da. Deine Karten bleiben erhalten.</p>
+      <button id="update-los" class="knopf klein">Aktualisieren</button>
+    </div>
+    <p id="install" class="hinweis" hidden>
+      Füge die App zuerst über „Teilen“ → „Zum Home-Bildschirm“ hinzu und öffne sie von dort.
+      Karten, die du hier in Safari einträgst, erscheinen dort nicht automatisch.
+    </p>
+
+    <div class="faellig">
+      <strong id="anzahl">0</strong>
+      <span id="anzahl-text">Karten heute fällig</span>
+      <small id="naechste"></small>
+    </div>
+
+    <fieldset class="wahl" id="richtung">
+      <legend>Abfragerichtung</legend>
+      <label><input type="radio" name="richtung" value="tr-de"><span>Türkisch → Deutsch</span></label>
+      <label><input type="radio" name="richtung" value="de-tr"><span>Deutsch → Türkisch</span></label>
+      <label><input type="radio" name="richtung" value="gemischt"><span>Gemischt</span></label>
+    </fieldset>
+
+    <button id="lernen" class="knopf haupt">Fällige Karten lernen</button>
+    <button id="ueben" class="knopf">Frei üben mit allen Karten</button>
+    <p class="klein-text">Freies Üben verändert die Fächer nicht.</p>
+
+    <h2>Deine Fächer</h2>
+    <ol id="faecher" class="faecher"></ol>
+  </section>
+
+  <!-- Karten -->
+  <section id="v-karten" class="ansicht" hidden>
+    <h1>Karten <span id="gesamt" class="zahl"></span></h1>
+    <input id="suche" type="search" placeholder="Suchen" aria-label="Karten durchsuchen" enterkeyhint="search"
+      autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+    <ul id="liste" class="liste"></ul>
+    <p id="liste-leer" class="leer" hidden></p>
+    <button id="mehr" class="knopf" hidden>Mehr anzeigen</button>
+  </section>
+
+  <!-- Hinzufügen / Bearbeiten -->
+  <section id="v-neu" class="ansicht" hidden>
+    <h1 id="form-titel">Neue Karte</h1>
+    <fieldset class="wahl zwei" id="modus">
+      <legend class="unsichtbar">Art der Eingabe</legend>
+      <label><input type="radio" name="modus" value="einzeln" checked><span>Einzeln</span></label>
+      <label><input type="radio" name="modus" value="mehrere"><span>Mehrere</span></label>
+    </fieldset>
+
+    <form id="form" novalidate autocomplete="off">
+      <label for="f-tr">Türkisch</label>
+      <input id="f-tr" lang="tr" type="text" enterkeyhint="next" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+      <div class="tasten" data-fuer="f-tr"></div>
+      <label for="f-de">Deutsch</label>
+      <input id="f-de" type="text" enterkeyhint="done" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+      <label for="f-bsp">Beispielsatz <span>(optional)</span></label>
+      <input id="f-bsp" lang="tr" type="text" enterkeyhint="done" autocorrect="off" autocomplete="off" spellcheck="false">
+      <p id="form-fehler" class="fehler" role="alert"></p>
+      <button class="knopf haupt" id="speichern">Speichern</button>
+      <div id="bearbeiten-knoepfe" class="reihe" hidden>
+        <button type="button" class="knopf" id="abbrechen">Abbrechen</button>
+        <button type="button" class="knopf gefahr" id="loeschen">Löschen</button>
+      </div>
+    </form>
+
+    <form id="mehrere" hidden>
+      <label for="m-text">Eine Zeile pro Karte: türkisch = deutsch</label>
+      <textarea id="m-text" rows="7" placeholder="elma = Apfel&#10;ışık = Licht&#10;İstanbul = Istanbul"
+        autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"></textarea>
+      <div class="tasten" data-fuer="m-text"></div>
+      <div id="m-vorschau" class="vorschau" aria-live="polite"></div>
+      <label class="haken" id="m-doppelt-zeile" hidden><input type="checkbox" id="m-doppelt"> Doppelte trotzdem hinzufügen</label>
+      <button class="knopf haupt" id="m-los" disabled>Hinzufügen</button>
+    </form>
+  </section>
+
+  <!-- Backup -->
+  <section id="v-backup" class="ansicht" hidden>
+    <h1>Backup</h1>
+    <p>Deine Karten liegen nur auf diesem Gerät. Sichere sie regelmäßig als Datei, zum Beispiel in iCloud Drive.</p>
+    <p id="letztes" class="klein-text"></p>
+    <button id="export" class="knopf haupt">Karten exportieren</button>
+    <button id="import" class="knopf">Backup importieren</button>
+    <input id="datei" type="file" accept=".json,application/json,text/plain" hidden>
+  </section>
+</main>
+
+<nav class="leiste" aria-label="Bereiche">
+  <button data-ansicht="start"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="13" height="16" rx="2.5"/><path d="M4 7v11.5A2.5 2.5 0 0 0 6.5 21H15"/></svg>Lernen</button>
+  <button data-ansicht="karten"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>Karten</button>
+  <button data-ansicht="neu"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Neu</button>
+  <button data-ansicht="backup"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 20h14"/></svg>Backup</button>
+</nav>
+
+<!-- Lernrunde -->
+<section id="runde" class="runde" aria-label="Lernrunde" hidden>
+  <header>
+    <button id="r-ende" class="rund" aria-label="Runde beenden"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <progress id="r-balken" value="0" max="1" aria-label="Fortschritt"></progress>
+    <span id="r-stand"></span>
+  </header>
+  <div id="r-buehne" class="buehne"></div>
+  <footer id="r-fuss">
+    <p id="r-tipp">Tippe auf die Karte, um sie umzudrehen</p>
+    <div id="r-urteil" class="reihe" hidden>
+      <button id="r-falsch" class="knopf falsch">Nicht gewusst</button>
+      <button id="r-richtig" class="knopf richtig">Gewusst</button>
+    </div>
+  </footer>
+</section>
+
+<dialog id="frage" aria-labelledby="frage-titel">
+  <h2 id="frage-titel"></h2>
+  <p id="frage-text"></p>
+  <div id="frage-knoepfe"></div>
+</dialog>
+
+<div id="meldung" class="meldung" role="status"></div>
+</body>
+</html>

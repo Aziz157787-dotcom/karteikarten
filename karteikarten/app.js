@@ -1,0 +1,560 @@
+import * as L from './logik.js';
+import * as DB from './db.js';
+
+const $ = (id) => document.getElementById(id);
+let karten = [];      // alle Karten im Arbeitsspeicher, IndexedDB ist die Quelle
+let ansicht = 'start';
+let bearbeitet = null; // ID der Karte, die gerade bearbeitet wird
+let entwurf = null;    // angefangene neue Karte, während eine andere bearbeitet wird
+let runde = null;      // laufende Lernrunde
+
+/* ---------- Hilfen ---------- */
+
+function el(tag, eigenschaften = {}, ...kinder) {
+  const e = Object.assign(document.createElement(tag), eigenschaften);
+  e.append(...kinder);
+  return e;
+}
+
+const anzahl = (n, eins = 'Karte', viele = 'Karten') => `${n} ${n === 1 ? eins : viele}`;
+
+const merke = (name, wert) => { try { localStorage.setItem('tk-' + name, wert); } catch { /* egal */ } };
+const gemerkt = (name) => { try { return localStorage.getItem('tk-' + name); } catch { return null; } };
+
+let meldungZeit;
+function melde(text, dauer = 2600) {
+  $('meldung').textContent = text;
+  $('meldung').classList.add('da');
+  clearTimeout(meldungZeit);
+  meldungZeit = setTimeout(() => $('meldung').classList.remove('da'), dauer);
+}
+
+const speicherFehler = (e) => {
+  console.error(e);
+  melde('Das hat nicht geklappt: Der Speicher ist nicht erreichbar oder voll.', 6000);
+};
+
+/** Zeigt einen Dialog. knoepfe: [[Wert, Text, Klasse], …]. Ergibt den Wert oder null. */
+function frage(titel, text, knoepfe) {
+  return new Promise((fertig) => {
+    const d = $('frage');
+    let antwort = null;
+    $('frage-titel').textContent = titel;
+    $('frage-text').textContent = text;
+    $('frage-knoepfe').replaceChildren(
+      ...knoepfe.map(([wert, beschriftung, klasse = '']) =>
+        el('button', { type: 'button', className: 'knopf ' + klasse, textContent: beschriftung,
+          onclick: () => { antwort = wert; d.close(); } }))
+    );
+    d.onclose = () => fertig(antwort);
+    d.showModal();
+  });
+}
+
+/* ---------- Ansichten ---------- */
+
+function zeige(name) {
+  ansicht = name;
+  for (const v of ['start', 'karten', 'neu', 'backup']) $('v-' + v).hidden = v !== name;
+  for (const b of document.querySelectorAll('.leiste button')) {
+    if (b.dataset.ansicht === name) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  }
+  aktualisiere();
+  scrollTo(0, 0);
+}
+
+function aktualisiere() {
+  if (ansicht === 'start') zeigeStart();
+  if (ansicht === 'karten') zeigeListe();
+  if (ansicht === 'neu') zeigeVorschau();
+  if (ansicht === 'backup') zeigeBackup();
+}
+
+for (const b of document.querySelectorAll('.leiste button')) {
+  b.onclick = () => {
+    if (bearbeitet) beendeBearbeiten();
+    zeige(b.dataset.ansicht);
+    if (ansicht === 'neu' && !$('form').hidden) $('f-tr').focus({ preventScroll: true });
+  };
+}
+
+/* ---------- Start ---------- */
+
+function zeigeStart() {
+  const tag = L.heute();
+  const faellig = karten.filter((k) => L.istFaellig(k, tag)).length;
+  $('anzahl').textContent = faellig;
+  $('anzahl-text').textContent = faellig === 1 ? 'Karte heute fällig' : 'Karten heute fällig';
+
+  let info = '';
+  if (!karten.length) info = 'Lege unter „Neu“ deine ersten Karten an.';
+  else if (!faellig) {
+    const naechster = karten.reduce((min, k) => (k.faellig < min ? k.faellig : min), karten[0].faellig);
+    const tage = L.tageBis(tag, naechster);
+    info = `Alles erledigt. Weiter geht es ${tage === 1 ? 'morgen' : `in ${tage} Tagen`}.`;
+  }
+  $('naechste').textContent = info;
+  $('lernen').disabled = !faellig;
+  $('ueben').disabled = !karten.length;
+  $('faecher').replaceChildren(...L.INTERVALLE.map((tage, i) =>
+    el('li', {}, el('b', { textContent: karten.filter((k) => k.fach === i + 1).length }),
+      `Fach ${i + 1}`, el('br'), anzahl(tage, 'Tag', 'Tage'))));
+}
+
+const richtungen = document.getElementsByName('richtung');
+const gespeicherteRichtung = gemerkt('richtung') ?? 'tr-de';
+for (const r of richtungen) {
+  r.checked = r.value === gespeicherteRichtung;
+  r.onchange = () => merke('richtung', r.value);
+}
+const richtung = () => [...richtungen].find((r) => r.checked)?.value ?? 'tr-de';
+
+/* ---------- Liste und Suche ---------- */
+
+const SEITE = 100;
+let sichtbar = SEITE;
+
+function zeigeListe() {
+  $('gesamt').textContent = karten.length || '';
+  const treffer = L.suche(karten, $('suche').value).sort((a, b) => a.tr.localeCompare(b.tr, 'tr'));
+  $('liste').replaceChildren(...treffer.slice(0, sichtbar).map((k) =>
+    el('li', {},
+      el('button', { className: 'karte-zeile', onclick: () => bearbeite(k) },
+        el('b', { textContent: k.tr, lang: 'tr' }), el('span', { textContent: k.de })),
+      el('small', { textContent: 'Fach ' + k.fach }),
+      vorleseKnopf(k.tr, true))));
+  $('mehr').hidden = treffer.length <= sichtbar;
+  $('liste-leer').hidden = treffer.length > 0;
+  $('liste-leer').textContent = karten.length ? 'Keine passende Karte gefunden.' : 'Noch keine Karten. Lege unter „Neu“ welche an.';
+}
+$('suche').oninput = () => { sichtbar = SEITE; zeigeListe(); };
+$('suche').onkeydown = (e) => { if (e.key === 'Enter') e.target.blur(); };
+$('mehr').onclick = () => { sichtbar += SEITE; zeigeListe(); };
+
+/* ---------- Türkische Tasten ---------- */
+
+for (const reihe of document.querySelectorAll('.tasten')) {
+  const feld = $(reihe.dataset.fuer);
+  for (const z of ['ç', 'ğ', 'ı', 'İ', 'ö', 'ş', 'ü']) {
+    const b = el('button', { type: 'button', textContent: z, lang: 'tr' });
+    b.setAttribute('aria-label', { ı: 'ı ohne Punkt', İ: 'großes İ mit Punkt' }[z] ?? z);
+    b.onmousedown = (e) => e.preventDefault(); // Tastatur offen lassen
+    b.onclick = () => {
+      feld.setRangeText(z, feld.selectionStart, feld.selectionEnd, 'end');
+      feld.focus({ preventScroll: true });
+      feld.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    reihe.append(b);
+  }
+}
+
+/* ---------- Einzelne Karte: anlegen und bearbeiten ---------- */
+
+const formWerte = () => ({ tr: $('f-tr').value, de: $('f-de').value, beispiel: $('f-bsp').value });
+function setzeForm({ tr = '', de = '', beispiel = '' } = {}) {
+  $('f-tr').value = tr; $('f-de').value = de; $('f-bsp').value = beispiel;
+  $('form-fehler').textContent = '';
+}
+
+function setzeModus(mehrere) {
+  $('form').hidden = mehrere;
+  $('mehrere').hidden = !mehrere;
+  if (mehrere) zeigeVorschau();
+}
+for (const r of document.getElementsByName('modus')) r.onchange = () => setzeModus(r.value === 'mehrere');
+
+function formArt(bearbeiten) {
+  $('form-titel').textContent = bearbeiten ? 'Karte bearbeiten' : 'Neue Karte';
+  $('modus').hidden = bearbeiten;
+  $('bearbeiten-knoepfe').hidden = !bearbeiten;
+}
+
+function bearbeite(k) {
+  entwurf = formWerte();
+  bearbeitet = k.id;
+  formArt(true);
+  setzeForm(k);
+  $('form').hidden = false;
+  $('mehrere').hidden = true;
+  zeige('neu');
+}
+
+function beendeBearbeiten() {
+  bearbeitet = null;
+  formArt(false);
+  setzeForm(entwurf ?? {});
+  entwurf = null;
+  setzeModus(document.querySelector('[name=modus]:checked').value === 'mehrere');
+}
+
+$('abbrechen').onclick = () => { beendeBearbeiten(); zeige('karten'); };
+
+$('loeschen').onclick = async () => {
+  const k = karten.find((x) => x.id === bearbeitet);
+  if (!k || !(await frage('Karte löschen?', `${k.tr} = ${k.de}`, [[true, 'Löschen', 'gefahr'], [null, 'Abbrechen']]))) return;
+  try {
+    await DB.loesche(k.id);
+  } catch (e) { return speicherFehler(e); }
+  karten = karten.filter((x) => x.id !== k.id);
+  beendeBearbeiten();
+  zeige('karten');
+  melde('Karte gelöscht');
+};
+
+// Eingabetaste: von Türkisch weiter zu Deutsch, sonst speichern
+$('f-tr').onkeydown = (e) => {
+  if (e.key === 'Enter' && !e.isComposing && !$('f-de').value.trim()) { e.preventDefault(); $('f-de').focus(); }
+};
+$('speichern').onmousedown = (e) => e.preventDefault(); // Tastatur offen lassen
+
+let speichertGerade = false;
+$('form').onsubmit = async (e) => {
+  e.preventDefault();
+  if (speichertGerade) return;
+  const { tr, de, beispiel } = formWerte();
+  if (!tr.trim() || !de.trim()) {
+    $('form-fehler').textContent = tr.trim() ? 'Bitte das deutsche Wort eintragen.' : 'Bitte das türkische Wort eintragen.';
+    $(tr.trim() ? 'f-de' : 'f-tr').focus();
+    return;
+  }
+  $('form-fehler').textContent = '';
+  speichertGerade = true;
+  try {
+    const doppelt = L.findeDoppelte(karten, tr, bearbeitet);
+    if (doppelt.length) {
+      const trotzdem = await frage('Karte gibt es schon',
+        doppelt.slice(0, 5).map((k) => `${k.tr} = ${k.de}`).join('\n'),
+        [[null, 'Zurück zur Eingabe', 'haupt'], [true, 'Trotzdem speichern']]);
+      if (!trotzdem) return;
+    }
+    const neu = L.neueKarte(tr, de, beispiel);
+    const alt = karten.find((k) => k.id === bearbeitet);
+    const karte = alt ? { ...alt, tr: neu.tr, de: neu.de, beispiel: neu.beispiel } : neu;
+    if (!alt) $('f-tr').focus({ preventScroll: true }); // vor dem Warten, damit iOS die Tastatur offen lässt
+    await DB.speichere([karte]);
+    if (alt) {
+      karten = karten.map((k) => (k.id === alt.id ? karte : k));
+      beendeBearbeiten();
+      zeige('karten');
+      melde('Änderungen gespeichert');
+    } else {
+      karten.push(karte);
+      setzeForm();
+      melde(`Gespeichert: ${karte.tr}`);
+    }
+  } catch (fehler) {
+    speicherFehler(fehler);
+  } finally {
+    speichertGerade = false;
+  }
+};
+
+/* ---------- Mehrere Karten einfügen ---------- */
+
+function zeigeVorschau() {
+  const { neu, doppelt, fehler } = L.leseZeilen($('m-text').value, karten);
+  const auszug = (liste) => liste.slice(0, 5).join(' · ') + (liste.length > 5 ? ' …' : '');
+  const zeilen = [];
+  if (doppelt.length) zeilen.push(el('p', { textContent: `${anzahl(doppelt.length)} doppelt: ${auszug(doppelt.map((d) => d.zeile))}` }));
+  if (fehler.length) zeilen.push(el('p', { className: 'fehler', textContent: `Nicht lesbar (türkisch = deutsch): ${auszug(fehler)}` }));
+  $('m-vorschau').replaceChildren(...zeilen);
+  $('m-doppelt-zeile').hidden = !doppelt.length;
+  const n = neu.length + ($('m-doppelt').checked ? doppelt.length : 0);
+  $('m-los').disabled = !n;
+  $('m-los').textContent = n ? `${anzahl(n)} hinzufügen` : 'Hinzufügen';
+}
+$('m-text').oninput = $('m-doppelt').onchange = zeigeVorschau;
+
+$('mehrere').onsubmit = async (e) => {
+  e.preventDefault();
+  if (speichertGerade) return;
+  const { neu, doppelt, fehler } = L.leseZeilen($('m-text').value, karten);
+  const auchDoppelte = $('m-doppelt').checked;
+  const frisch = [...neu, ...(auchDoppelte ? doppelt : [])].map((k) => L.neueKarte(k.tr, k.de));
+  if (!frisch.length) return;
+  speichertGerade = true;
+  try {
+    await DB.speichere(frisch);
+    karten.push(...frisch);
+    $('m-text').value = fehler.join('\n'); // fehlerhafte Zeilen zum Korrigieren stehen lassen
+    $('m-doppelt').checked = false;
+    zeigeVorschau();
+    const uebersprungen = auchDoppelte ? 0 : doppelt.length;
+    melde(`${anzahl(frisch.length)} hinzugefügt` + (uebersprungen ? `, ${uebersprungen} doppelt übersprungen` : ''), 3500);
+  } catch (e2) {
+    speicherFehler(e2);
+  } finally {
+    speichertGerade = false;
+  }
+};
+
+/* ---------- Vorlesen ---------- */
+
+const stimmen = () => window.speechSynthesis?.getVoices() ?? [];
+stimmen(); // früh anstoßen, die Liste lädt im Hintergrund
+let aeusserung; // Verweis behalten, sonst bricht Safari die Ausgabe manchmal ab
+
+function liesVor(text) {
+  if (!window.speechSynthesis) return melde('Vorlesen wird hier nicht unterstützt.');
+  const alle = stimmen();
+  const tuerkisch = alle.find((s) => /^tr\b/i.test(s.lang.replace('_', '-')));
+  if (alle.length && !tuerkisch) {
+    return melde('Keine türkische Stimme gefunden. Du kannst sie in den iPhone-Einstellungen unter „Bedienungshilfen“ laden.', 6000);
+  }
+  speechSynthesis.cancel();
+  aeusserung = new SpeechSynthesisUtterance(text);
+  aeusserung.lang = 'tr-TR';
+  aeusserung.rate = 0.9;
+  if (tuerkisch) aeusserung.voice = tuerkisch;
+  aeusserung.onerror = (e) => {
+    if (e.error !== 'canceled' && e.error !== 'interrupted') melde('Vorlesen hat nicht geklappt.');
+  };
+  speechSynthesis.speak(aeusserung);
+}
+
+function vorleseKnopf(text, nurSymbol) {
+  const b = el('button', { type: 'button', className: nurSymbol ? 'rund' : 'vorlesen' });
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>';
+  if (nurSymbol) b.setAttribute('aria-label', `${text} vorlesen`);
+  else b.append('Vorlesen');
+  b.onclick = (e) => { e.stopPropagation(); liesVor(text); };
+  return b;
+}
+
+/* ---------- Lernrunde ---------- */
+
+function starte(auswahl, frei) {
+  if (!auswahl.length) return;
+  const r = richtung();
+  runde = {
+    frei, i: 0, gewusst: 0, falsch: [],
+    karten: L.mische(auswahl).map((k) => ({ k, trVorne: r === 'gemischt' ? Math.random() < 0.5 : r === 'tr-de' })),
+  };
+  $('runde').hidden = false;
+  document.querySelector('main').inert = document.querySelector('.leiste').inert = true;
+  zeigeKarte();
+}
+$('lernen').onclick = () => starte(karten.filter((k) => L.istFaellig(k)), false);
+$('ueben').onclick = () => starte(karten, true);
+
+function seite(k, tuerkisch, hinten) {
+  const text = tuerkisch ? k.tr : k.de;
+  const inhalt = el('div', { className: 'inhalt' },
+    el('div', { className: 'wort' + (text.length > 28 ? ' lang' : ''), textContent: text, lang: tuerkisch ? 'tr' : 'de' }));
+  if (hinten && k.beispiel) inhalt.append(el('p', { className: 'beispiel', textContent: k.beispiel, lang: 'tr' }));
+  const s = el('div', { className: 'seite ' + (hinten ? 'hinten' : 'vorne') },
+    el('span', { className: 'sprache', textContent: tuerkisch ? 'Türkisch' : 'Deutsch' }), inhalt);
+  if (tuerkisch) s.append(vorleseKnopf(k.tr));
+  s.inert = hinten;
+  return s;
+}
+
+function zeigeKarte() {
+  const { k, trVorne } = runde.karten[runde.i];
+  $('r-balken').max = runde.karten.length;
+  $('r-balken').value = runde.i;
+  $('r-stand').textContent = `${runde.i + 1} / ${runde.karten.length}`;
+  $('r-fuss').hidden = false;
+  $('r-tipp').hidden = false;
+  $('r-urteil').hidden = true;
+
+  // Jede Karte ist ein neues Element, damit beim Wechsel keine Lösung aufblitzt.
+  const vorne = seite(k, trVorne, false);
+  const hinten = seite(k, !trVorne, true);
+  const karte = el('div', { className: 'karte', tabIndex: 0 }, vorne, hinten);
+  karte.setAttribute('role', 'group');
+  karte.setAttribute('aria-label', 'Karteikarte, antippen zum Umdrehen');
+  const drehe = () => {
+    const gedreht = karte.classList.toggle('gedreht');
+    vorne.inert = gedreht;
+    hinten.inert = !gedreht;
+    $('r-tipp').hidden = true;
+    $('r-urteil').hidden = false;
+  };
+  karte.onclick = drehe;
+  karte.onkeydown = (e) => {
+    if (e.target === karte && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); drehe(); }
+  };
+  $('r-buehne').replaceChildren(karte);
+  karte.focus({ preventScroll: true });
+}
+
+let bewertetGerade = false;
+async function urteile(gewusst) {
+  if (!runde || bewertetGerade) return;
+  bewertetGerade = true;
+  try {
+    const { k } = runde.karten[runde.i];
+    if (!runde.frei) {
+      const neu = L.bewerte(k, gewusst);
+      await DB.speichere([neu]);
+      karten = karten.map((x) => (x.id === k.id ? neu : x));
+    }
+    if (gewusst) runde.gewusst++;
+    else runde.falsch.push(k.id);
+    runde.i++;
+    if (runde.i < runde.karten.length) zeigeKarte();
+    else zeigeErgebnis();
+  } catch (e) {
+    speicherFehler(e);
+  } finally {
+    bewertetGerade = false;
+  }
+}
+$('r-richtig').onclick = () => urteile(true);
+$('r-falsch').onclick = () => urteile(false);
+
+function zeigeErgebnis() {
+  const { karten: alle, gewusst, falsch } = runde;
+  $('r-balken').value = alle.length;
+  $('r-stand').textContent = '';
+  $('r-fuss').hidden = true;
+  const e = el('div', { className: 'ergebnis' },
+    el('strong', { textContent: `${gewusst} / ${alle.length}` }),
+    el('p', { textContent: falsch.length ? 'gewusst' : 'gewusst – alles richtig!' }));
+  if (falsch.length) {
+    e.append(el('button', { className: 'knopf', textContent: 'Nicht gewusste nochmal üben',
+      onclick: () => starte(karten.filter((k) => falsch.includes(k.id)), true) }));
+  }
+  e.append(el('button', { className: 'knopf haupt', textContent: 'Fertig', onclick: beendeRunde }));
+  $('r-buehne').replaceChildren(e);
+}
+
+function beendeRunde() {
+  runde = null;
+  window.speechSynthesis?.cancel();
+  $('runde').hidden = true;
+  $('r-buehne').replaceChildren();
+  document.querySelector('main').inert = document.querySelector('.leiste').inert = false;
+  zeige('start');
+}
+$('r-ende').onclick = beendeRunde; // jede Antwort ist schon gespeichert
+
+/* ---------- Backup ---------- */
+
+function zeigeBackup() {
+  const letztes = gemerkt('backup');
+  $('letztes').textContent = `${anzahl(karten.length)} in der App. ` + (letztes
+    ? `Letzter Export: ${new Date(letztes).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' })}.`
+    : 'Noch kein Export.');
+  $('export').disabled = !karten.length;
+}
+
+$('export').onclick = async () => {
+  const datei = new File([L.alsBackup(karten)], `tuerkisch-karten-${L.heute()}.json`, { type: 'application/json' });
+  let geteilt = false;
+  // iPhone: Teilen-Menü mit „In Dateien sichern“. Am Computer: normaler Download.
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [datei] })) {
+    try {
+      await navigator.share({ files: [datei] });
+      geteilt = true;
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+    }
+  }
+  if (!geteilt) {
+    const url = URL.createObjectURL(datei);
+    const a = el('a', { href: url, download: datei.name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  merke('backup', new Date().toISOString());
+  zeigeBackup();
+  melde(`${anzahl(karten.length)} exportiert`);
+};
+
+$('import').onclick = () => $('datei').click();
+$('datei').onchange = async () => {
+  const datei = $('datei').files[0];
+  $('datei').value = '';
+  if (!datei) return;
+  let backup;
+  try {
+    backup = L.leseBackup(await datei.text());
+    if (!backup.karten.length) throw new Error('Das Backup enthält keine Karten.');
+  } catch (e) {
+    return frage('Import nicht möglich', e.message, [[null, 'OK', 'haupt']]);
+  }
+  const fehlende = L.fehlendeKarten(karten, backup.karten);
+  let art = 'ergaenzen';
+  if (karten.length) {
+    art = await frage('Backup importieren',
+      `Im Backup: ${anzahl(backup.karten.length)}\nIn der App: ${anzahl(karten.length)}\n\n` +
+      'Ergänzen fügt nur fehlende Karten hinzu und lässt vorhandene unverändert. Ersetzen löscht zuerst alle Karten in der App.',
+      [['ergaenzen', `Ergänzen (${fehlende.length} neu)`, 'haupt'], ['ersetzen', 'Alles ersetzen', 'gefahr'], [null, 'Abbrechen']]);
+  }
+  if (!art) return;
+  try {
+    if (art === 'ersetzen') {
+      await DB.ersetzeAlle(backup.karten);
+      karten = backup.karten;
+    } else {
+      await DB.speichere(fehlende);
+      karten.push(...fehlende);
+    }
+  } catch (e) { return speicherFehler(e); }
+  zeigeBackup();
+  const n = art === 'ersetzen' ? karten.length : fehlende.length;
+  melde(`${anzahl(n)} importiert` + (backup.ungueltig ? `, ${backup.ungueltig} ungültige übersprungen` : ''), 4000);
+};
+
+/* ---------- Tastatur auf dem iPhone ---------- */
+
+const vv = window.visualViewport;
+function pruefeTastatur() {
+  const hoehe = Math.max(0, innerHeight - vv.height * vv.scale);
+  document.body.classList.toggle('kb', hoehe > 120);
+  document.documentElement.style.setProperty('--tastatur', (hoehe > 120 ? Math.round(hoehe) : 0) + 'px');
+}
+vv?.addEventListener('resize', pruefeTastatur);
+
+/* ---------- Offline und Updates ---------- */
+
+async function richteOfflineEin() {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.register('./sw.js');
+    let wartend = null;
+    const pruefe = () => {
+      if (reg.waiting && navigator.serviceWorker.controller) {
+        wartend = reg.waiting;
+        $('update').hidden = false;
+      }
+    };
+    pruefe();
+    reg.addEventListener('updatefound', () => reg.installing?.addEventListener('statechange', pruefe));
+    $('update-los').onclick = () => {
+      navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+      wartend?.postMessage('aktualisieren');
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) reg.update().catch(() => {});
+    });
+  } catch (e) {
+    console.warn('Offline-Modus nicht verfügbar', e);
+  }
+}
+
+/* ---------- Start der App ---------- */
+
+document.addEventListener('visibilitychange', async () => {
+  // Beim Zurückkehren neu laden: Vielleicht ist ein neuer Tag angebrochen.
+  if (document.hidden || runde || bearbeitet || speichertGerade) return;
+  try { karten = await DB.ladeAlle(); } catch { /* alter Stand bleibt */ }
+  aktualisiere();
+});
+
+const amHandy = /iPhone|iPad|iPod/.test(navigator.userAgent);
+$('install').hidden = !amHandy || navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+
+richteOfflineEin();
+try {
+  karten = await DB.ladeAlle();
+  navigator.storage?.persist?.().catch(() => {}); // Browser bitten, die Karten dauerhaft zu behalten
+} catch (e) {
+  speicherFehler(e);
+}
+zeige('start');
