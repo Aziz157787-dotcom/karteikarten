@@ -370,16 +370,81 @@ const SPRECH_FEHLER = {
   network: 'Die Spracherkennung braucht eine Internetverbindung.',
 };
 
+/* Heller Zweiklang, direkt erzeugt – braucht keine Tondatei. */
+let tonKontext;
+function bereiteTonVor() { // muss direkt beim Antippen passieren, sonst bleibt iOS stumm
+  try {
+    tonKontext ??= new (window.AudioContext ?? window.webkitAudioContext)();
+    tonKontext.resume();
+  } catch { /* dann ohne Ton */ }
+}
+async function bling() {
+  try {
+    await tonKontext.resume();
+    const t = tonKontext.currentTime;
+    for (const [hertz, start] of [[1046.5, 0], [1568, 0.09]]) {
+      const ton = tonKontext.createOscillator();
+      const laut = tonKontext.createGain();
+      ton.frequency.value = hertz;
+      laut.gain.setValueAtTime(0.0001, t + start);
+      laut.gain.exponentialRampToValueAtTime(0.35, t + start + 0.01);
+      laut.gain.exponentialRampToValueAtTime(0.0001, t + start + 0.7);
+      ton.connect(laut).connect(tonKontext.destination);
+      ton.start(t + start);
+      ton.stop(t + start + 0.75);
+    }
+  } catch { /* dann ohne Ton */ }
+}
+
+const VERSUCHE = 3;
+
+function faerbe(farbe, status = '') {
+  const karte = document.querySelector('.karte');
+  karte?.classList.remove('gut', 'orange', 'rot');
+  if (farbe) karte?.classList.add(farbe);
+  $('r-status').textContent = status;
+  $('r-status').hidden = !status;
+}
+
+/** Richtig gesprochen: grün, Bling, als gewusst speichern und von selbst weiter. */
+async function sprachRichtig(eintrag, treffer) {
+  if (!(await trageEin(eintrag, true))) return;
+  bling();
+  faerbe('gut');
+  zeigeSprechen(`Richtig: ${treffer}`, 'ja');
+  $('r-sprechen').disabled = true;
+  eintrag.aufdecken();
+  weiterZeit = setTimeout(weiter, 1800);
+}
+
+/** Falsch gesprochen: zweimal orange, beim dritten Mal rot und nicht gewusst. */
+async function sprachFalsch(eintrag, gehoert) {
+  eintrag.versuche = (eintrag.versuche ?? 0) + 1;
+  const status = `Verstanden: „${gehoert}“`;
+  if (eintrag.versuche < VERSUCHE) {
+    faerbe('orange', `${status} (Versuch ${eintrag.versuche} von ${VERSUCHE})`);
+    return zeigeSprechen('Nochmal versuchen', 'nochmal');
+  }
+  if (!(await trageEin(eintrag, false))) return zeigeSprechen('Nochmal versuchen', 'nochmal');
+  faerbe('rot', `${status}. Nicht gewusst`);
+  eintrag.aufdecken();
+  $('r-sprechen').hidden = true;
+  $('r-weiter').hidden = false;
+}
+
 function pruefeAussprache() {
   if (hoert || !runde) return;
   const eintrag = runde.karten[runde.i];
+  if (!eintrag || eintrag.bewertet) return;
+  bereiteTonVor();
+  faerbe('');
   const e = new Erkennung();
   e.lang = 'tr-TR';
   e.interimResults = true;
   e.maxAlternatives = 5;
   hoert = e;
   let gehoert = '', richtig = false, fehler = '', wache;
-  const aktuell = () => runde?.karten[runde.i] === eintrag;
+  const aktuell = () => runde?.karten[runde.i] === eintrag && !eintrag.bewertet;
 
   e.onresult = (ev) => {
     if (richtig) return;
@@ -389,7 +454,7 @@ function pruefeAussprache() {
     const treffer = varianten.find((v) => L.klingtGleich(v, eintrag.k.tr));
     if (treffer) {
       richtig = true;
-      if (aktuell()) zeigeSprechen(`Richtig: ${treffer.trim()}`, 'ja');
+      if (aktuell()) sprachRichtig(eintrag, treffer.trim());
     }
   };
   e.onerror = (ev) => { fehler = ev.error; };
@@ -402,10 +467,15 @@ function pruefeAussprache() {
     if (!gehoert && (!fehler || ['aborted', 'no-speech', 'not-allowed'].includes(fehler))) {
       merke('ansage', gemerkt('ansage') === '1' ? '0' : '1');
     }
-    if (!aktuell()) return zeigeSprechen();
-    if (richtig) return void ($('r-sprechen').disabled = false);
-    if (gehoert) return zeigeSprechen(`Verstanden: „${gehoert}“. Nochmal?`, 'nein');
-    zeigeSprechen('Nichts gehört. Nochmal?');
+    if (!aktuell()) { // Karte ist schon bewertet oder gewechselt
+      if (runde && !runde.karten[runde.i]?.bewertet) zeigeSprechen();
+      return;
+    }
+    if (richtig) return zeigeSprechen(); // Speichern hat nicht geklappt
+    if (gehoert) return sprachFalsch(eintrag, gehoert);
+    // Gar nichts angekommen: nochmal, aber nicht als Fehlversuch zählen.
+    faerbe('orange', 'Ich habe nichts gehört');
+    zeigeSprechen('Nochmal versuchen', 'nochmal');
     if (SPRECH_FEHLER[fehler]) melde(SPRECH_FEHLER[fehler], 7000);
   };
   e.onend = fertig;
@@ -440,7 +510,6 @@ function pruefeAussprache() {
     los(); // direkt beim Antippen, sonst verweigert iOS das Mikrofon
   }
 }
-$('r-sprechen').hidden = !Erkennung;
 $('r-sprechen').onclick = pruefeAussprache;
 
 /* ---------- Lernrunde ---------- */
@@ -475,13 +544,16 @@ function seite(k, tuerkisch, hinten) {
 }
 
 function zeigeKarte() {
-  const { k, trVorne } = runde.karten[runde.i];
+  const eintrag = runde.karten[runde.i];
+  const { k, trVorne } = eintrag;
   $('r-balken').max = runde.karten.length;
   $('r-balken').value = runde.i;
   $('r-stand').textContent = `${runde.i + 1} / ${runde.karten.length}`;
   $('r-fuss').hidden = false;
   $('r-tipp').hidden = false;
   $('r-urteil').hidden = true;
+  $('r-weiter').hidden = true;
+  $('r-sprechen').hidden = !Erkennung;
   zeigeSprechen();
 
   // Jede Karte ist ein neues Element, damit beim Wechsel keine Lösung aufblitzt.
@@ -495,37 +567,57 @@ function zeigeKarte() {
     vorne.inert = gedreht;
     hinten.inert = !gedreht;
     $('r-tipp').hidden = true;
-    $('r-urteil').hidden = false;
+    $('r-urteil').hidden = Boolean(eintrag.bewertet);
+  };
+  eintrag.aufdecken = () => {
+    if (!karte.classList.contains('gedreht')) drehe();
+    $('r-urteil').hidden = true;
   };
   karte.onclick = drehe;
   karte.onkeydown = (e) => {
     if (e.target === karte && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); drehe(); }
   };
   $('r-buehne').replaceChildren(karte);
+  faerbe('');
   karte.focus({ preventScroll: true });
 }
 
-let bewertetGerade = false;
-async function urteile(gewusst) {
-  if (!runde || bewertetGerade) return;
-  bewertetGerade = true;
+let weiterZeit;
+
+/** Speichert das Ergebnis sofort. Ergibt false, wenn schon bewertet oder nicht gespeichert. */
+async function trageEin(eintrag, gewusst) {
+  if (eintrag.bewertet) return false;
+  eintrag.bewertet = true;
+  const r = runde;
+  const { k } = eintrag;
   try {
-    const { k } = runde.karten[runde.i];
-    if (!runde.frei) {
+    if (!r.frei) {
       const neu = L.bewerte(k, gewusst);
       await DB.speichere([neu]);
       karten = karten.map((x) => (x.id === k.id ? neu : x));
     }
-    if (gewusst) runde.gewusst++;
-    else runde.falsch.push(k.id);
-    runde.i++;
-    if (runde.i < runde.karten.length) zeigeKarte();
-    else zeigeErgebnis();
   } catch (e) {
+    eintrag.bewertet = false;
     speicherFehler(e);
-  } finally {
-    bewertetGerade = false;
+    return false;
   }
+  if (gewusst) r.gewusst++;
+  else r.falsch.push(k.id);
+  return runde === r; // false, wenn die Runde inzwischen beendet wurde
+}
+
+function weiter() {
+  clearTimeout(weiterZeit);
+  if (!runde?.karten[runde.i]?.bewertet) return;
+  runde.i++;
+  if (runde.i < runde.karten.length) zeigeKarte();
+  else zeigeErgebnis();
+}
+$('r-weiter').onclick = weiter;
+
+async function urteile(gewusst) {
+  const eintrag = runde?.karten[runde.i];
+  if (eintrag && (await trageEin(eintrag, gewusst))) weiter();
 }
 $('r-richtig').onclick = () => urteile(true);
 $('r-falsch').onclick = () => urteile(false);
@@ -549,6 +641,7 @@ function zeigeErgebnis() {
 function beendeRunde() {
   runde = null;
   clearTimeout(sprechZeit);
+  clearTimeout(weiterZeit);
   window.speechSynthesis?.cancel();
   $('runde').hidden = true;
   $('r-buehne').replaceChildren();

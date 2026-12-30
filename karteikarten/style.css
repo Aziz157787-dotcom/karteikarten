@@ -3,6 +3,8 @@
   --grund: #f2f6f6; --flaeche: #ffffff; --text: #12282a; --leise: #536a6c; --linie: #d3dfdf;
   --akzent: #0b6f73; --auf-akzent: #ffffff; --zart: #dcecec;
   --rot: #b23a2e; --rot-zart: #f9e3df; --gruen: #1e6b43; --gruen-zart: #dcefe3;
+  --orange: #8a4b00; --orange-zart: #ffe3bf;
+  --karte-gut: #bfe8cd; --karte-orange: #ffd49b; --karte-rot: #f8c2ba;
   --oben: env(safe-area-inset-top, 0px); --unten: env(safe-area-inset-bottom, 0px);
   --links: env(safe-area-inset-left, 0px); --rechts: env(safe-area-inset-right, 0px);
   --tastatur: 0px;
@@ -12,6 +14,8 @@
     --grund: #0d1718; --flaeche: #182627; --text: #e6f0f0; --leise: #9bb1b2; --linie: #2c3e40;
     --akzent: #5cc4c4; --auf-akzent: #06292a; --zart: #1d3637;
     --rot: #ff9d8f; --rot-zart: #43231f; --gruen: #86d9a8; --gruen-zart: #1b3a29;
+    --orange: #ffc078; --orange-zart: #47300f;
+    --karte-gut: #1d5536; --karte-orange: #6b4310; --karte-rot: #6e2a23;
   }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -126,8 +130,14 @@ textarea { resize: vertical; line-height: 1.5; }
 .sprechen svg { flex: none; }
 .sprechen span { min-width: 0; overflow-wrap: anywhere; }
 .sprechen.hoert { background: var(--akzent); color: var(--auf-akzent); opacity: 1; }
-.sprechen.ja { background: var(--gruen-zart); color: var(--gruen); }
-.sprechen.nein { background: var(--rot-zart); color: var(--rot); }
+.sprechen.ja { opacity: 1; background: var(--gruen-zart); color: var(--gruen); }
+.sprechen.nochmal { background: var(--orange-zart); color: var(--orange); }
+.runde footer #r-status { padding: 0 0 10px; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.seite { transition: background-color .25s; }
+.karte.gut .seite { background: var(--karte-gut); }
+.karte.orange .seite { background: var(--karte-orange); }
+.karte.rot .seite { background: var(--karte-rot); }
+.karte:is(.gut, .orange, .rot) :is(.sprache, .beispiel) { color: var(--text); }
 .karte { position: relative; width: 100%; max-width: 560px; max-height: 560px; margin: auto; height: 100%; cursor: pointer;
   transform-style: preserve-3d; -webkit-transform-style: preserve-3d; transition: transform .35s ease; border-radius: 26px;
   user-select: none; -webkit-user-select: none; }
@@ -147,7 +157,8 @@ textarea { resize: vertical; line-height: 1.5; }
 .ergebnis strong { display: block; font-size: 56px; line-height: 1.1; color: var(--akzent); }
 .ergebnis p { font-size: 19px; margin-bottom: 26px; }
 @media (max-height: 480px) {
-  .runde footer { display: flex; gap: 12px; max-width: none; }
+  .runde footer { display: flex; flex-wrap: wrap; gap: 0 12px; max-width: none; }
+  .runde footer #r-status { flex: 0 0 100%; padding-bottom: 4px; }
   .runde footer > * { flex: 1; min-width: 0; }
   .runde footer .sprechen { margin: 0; }
   .buehne { padding: 8px 0; } .seite { padding: 10px 18px; } .wort { font-size: 28px; } .beispiel { margin-top: 8px; } }
