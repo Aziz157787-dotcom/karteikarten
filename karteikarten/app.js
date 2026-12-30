@@ -103,10 +103,10 @@ function zeigeStart() {
 }
 
 const richtungen = document.getElementsByName('richtung');
-const gespeicherteRichtung = gemerkt('richtung') ?? 'tr-de';
+const gespeicherteRichtung = gemerkt('abfrage') ?? 'gemischt';
 for (const r of richtungen) {
   r.checked = r.value === gespeicherteRichtung;
-  r.onchange = () => merke('richtung', r.value);
+  r.onchange = () => merke('abfrage', r.value);
 }
 const richtung = () => [...richtungen].find((r) => r.checked)?.value ?? 'tr-de';
 
@@ -294,23 +294,52 @@ $('mehrere').onsubmit = async (e) => {
 const stimmen = () => window.speechSynthesis?.getVoices() ?? [];
 stimmen(); // früh anstoßen, die Liste lädt im Hintergrund
 let aeusserung; // Verweis behalten, sonst bricht Safari die Ausgabe manchmal ab
+let sprechZeit;
+
+function tonart(typ) {
+  try { if (navigator.audioSession) navigator.audioSession.type = typ; } catch { /* egal */ }
+}
 
 function liesVor(text) {
-  if (!window.speechSynthesis) return melde('Vorlesen wird hier nicht unterstützt.');
-  const alle = stimmen();
-  const tuerkisch = alle.find((s) => /^tr\b/i.test(s.lang.replace('_', '-')));
-  if (alle.length && !tuerkisch) {
-    return melde('Keine türkische Stimme gefunden. Du kannst sie in den iPhone-Einstellungen unter „Bedienungshilfen“ laden.', 6000);
-  }
-  speechSynthesis.cancel();
-  aeusserung = new SpeechSynthesisUtterance(text);
-  aeusserung.lang = 'tr-TR';
-  aeusserung.rate = 0.9;
-  if (tuerkisch) aeusserung.voice = tuerkisch;
-  aeusserung.onerror = (e) => {
-    if (e.error !== 'canceled' && e.error !== 'interrupted') melde('Vorlesen hat nicht geklappt.');
+  const synth = window.speechSynthesis;
+  if (!synth) return melde('Vorlesen wird hier nicht unterstützt.');
+  if (hoert) return; // nicht ins offene Mikrofon sprechen
+  // Safari: Ton möglichst auch bei stumm geschaltetem iPhone ausgeben.
+  tonart('playback');
+
+  const u = new SpeechSynthesisUtterance(text);
+  aeusserung = u;
+  u.lang = 'tr-TR';
+  u.rate = 0.9;
+  // Fehlt die Stimme in der Liste, trotzdem versuchen: iOS wählt dann selbst nach Sprache.
+  const stimme = stimmen().find((s) => /^tr\b/i.test(s.lang.replace('_', '-')));
+  if (stimme) u.voice = stimme;
+
+  let begonnen = false;
+  u.onstart = () => { begonnen = true; };
+  u.onend = () => tonart('auto'); // sonst bliebe das Mikrofon gesperrt
+  u.onerror = (e) => {
+    begonnen = true;
+    if (e.error !== 'canceled' && e.error !== 'interrupted') melde(`Vorlesen hat nicht geklappt (${e.error}).`, 6000);
   };
-  speechSynthesis.speak(aeusserung);
+  const sprich = () => {
+    synth.speak(u);
+    synth.resume(); // nach einer Pause im Hintergrund kann die Ausgabe angehalten sein
+    sprechZeit = setTimeout(() => {
+      if (begonnen || aeusserung !== u) return;
+      synth.cancel();
+      melde(stimme ? 'Die Sprachausgabe startet nicht. Schließe die App ganz und öffne sie neu.'
+        : 'Keine türkische Stimme gefunden. Lade sie in den iPhone-Einstellungen unter „Bedienungshilfen“.', 7000);
+    }, 3000);
+  };
+
+  clearTimeout(sprechZeit);
+  if (synth.speaking || synth.pending) {
+    synth.cancel();
+    sprechZeit = setTimeout(sprich, 120); // direkt nach cancel() kann Safari die neue Ausgabe verschlucken
+  } else {
+    sprich(); // sofort, denn iOS erlaubt die erste Ausgabe nur direkt beim Antippen
+  }
 }
 
 function vorleseKnopf(text, nurSymbol) {
@@ -322,14 +351,109 @@ function vorleseKnopf(text, nurSymbol) {
   return b;
 }
 
+/* ---------- Nachsprechen (Spracherkennung) ---------- */
+
+const Erkennung = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+let hoert = null; // laufende Erkennung
+
+function zeigeSprechen(text = 'Türkisch sprechen', art = '') {
+  $('r-gehoert').textContent = text;
+  $('r-sprechen').className = 'knopf sprechen ' + art;
+  $('r-sprechen').disabled = Boolean(hoert);
+}
+
+const SPRECH_FEHLER = {
+  'not-allowed': 'Kein Zugriff aufs Mikrofon. Erlaube es und prüfe, ob die Diktierfunktion in den iPhone-Einstellungen an ist.',
+  'service-not-allowed': 'Spracherkennung gesperrt. Schalte in den iPhone-Einstellungen unter „Tastatur“ die Diktierfunktion ein.',
+  'audio-capture': 'Das Mikrofon ist nicht erreichbar.',
+  'language-not-supported': 'Türkische Spracherkennung ist auf diesem Gerät nicht verfügbar.',
+  network: 'Die Spracherkennung braucht eine Internetverbindung.',
+};
+
+function pruefeAussprache() {
+  if (hoert || !runde) return;
+  const eintrag = runde.karten[runde.i];
+  const e = new Erkennung();
+  e.lang = 'tr-TR';
+  e.interimResults = true;
+  e.maxAlternatives = 5;
+  hoert = e;
+  let gehoert = '', richtig = false, fehler = '', wache;
+  const aktuell = () => runde?.karten[runde.i] === eintrag;
+
+  e.onresult = (ev) => {
+    if (richtig) return;
+    const teile = [...ev.results];
+    gehoert = teile.map((r) => r[0].transcript).join(' ').trim();
+    const varianten = teile.length === 1 ? [...teile[0]].map((a) => a.transcript) : [gehoert];
+    const treffer = varianten.find((v) => L.klingtGleich(v, eintrag.k.tr));
+    if (treffer) {
+      richtig = true;
+      if (aktuell()) zeigeSprechen(`Richtig: ${treffer.trim()}`, 'ja');
+    }
+  };
+  e.onerror = (ev) => { fehler = ev.error; };
+  const fertig = () => {
+    clearTimeout(wache);
+    if (hoert !== e) return;
+    hoert = null;
+    // iOS 27 hört nach der ersten Aufnahme oft nichts mehr. Eine kurze Ansage davor hilft,
+    // deshalb nach einem stummen Versuch die Startart wechseln.
+    if (!gehoert && (!fehler || ['aborted', 'no-speech', 'not-allowed'].includes(fehler))) {
+      merke('ansage', gemerkt('ansage') === '1' ? '0' : '1');
+    }
+    if (!aktuell()) return zeigeSprechen();
+    if (richtig) return void ($('r-sprechen').disabled = false);
+    if (gehoert) return zeigeSprechen(`Verstanden: „${gehoert}“. Nochmal?`, 'nein');
+    zeigeSprechen('Nichts gehört. Nochmal?');
+    if (SPRECH_FEHLER[fehler]) melde(SPRECH_FEHLER[fehler], 7000);
+  };
+  e.onend = fertig;
+
+  const los = () => {
+    tonart('auto');
+    // Nie abbrechen (stop/abort): Danach bleibt die Erkennung unter iOS 27 taub.
+    wache = setTimeout(fertig, 12000);
+    try {
+      e.start();
+      if (aktuell()) zeigeSprechen('Ich höre zu …', 'hoert');
+    } catch (err) {
+      fehler = err.name === 'NotAllowedError' ? 'not-allowed' : '';
+      fertig();
+    }
+  };
+
+  clearTimeout(sprechZeit);
+  aeusserung = null;
+  window.speechSynthesis?.cancel();
+  if (gemerkt('ansage') === '1' && window.speechSynthesis) {
+    zeigeSprechen('Gleich sprechen …');
+    const ansage = new SpeechSynthesisUtterance('Dinliyorum'); // „Ich höre zu“
+    aeusserung = ansage;
+    ansage.lang = 'tr-TR';
+    let begonnen = false;
+    const weiter = () => { if (!begonnen) { begonnen = true; los(); } };
+    ansage.onend = ansage.onerror = weiter;
+    setTimeout(weiter, 3500);
+    speechSynthesis.speak(ansage);
+  } else {
+    los(); // direkt beim Antippen, sonst verweigert iOS das Mikrofon
+  }
+}
+$('r-sprechen').hidden = !Erkennung;
+$('r-sprechen').onclick = pruefeAussprache;
+
 /* ---------- Lernrunde ---------- */
 
 function starte(auswahl, frei) {
   if (!auswahl.length) return;
   const r = richtung();
+  // Gemischt: beide Richtungen gleich oft, in zufälliger Reihenfolge.
+  const zufall = Math.random() < 0.5 ? 0 : 1;
+  const seiten = L.mische(auswahl.map((_, i) => (r === 'gemischt' ? (i + zufall) % 2 === 0 : r === 'tr-de')));
   runde = {
     frei, i: 0, gewusst: 0, falsch: [],
-    karten: L.mische(auswahl).map((k) => ({ k, trVorne: r === 'gemischt' ? Math.random() < 0.5 : r === 'tr-de' })),
+    karten: L.mische(auswahl).map((k, i) => ({ k, trVorne: seiten[i] })),
   };
   $('runde').hidden = false;
   document.querySelector('main').inert = document.querySelector('.leiste').inert = true;
@@ -358,6 +482,7 @@ function zeigeKarte() {
   $('r-fuss').hidden = false;
   $('r-tipp').hidden = false;
   $('r-urteil').hidden = true;
+  zeigeSprechen();
 
   // Jede Karte ist ein neues Element, damit beim Wechsel keine Lösung aufblitzt.
   const vorne = seite(k, trVorne, false);
@@ -423,6 +548,7 @@ function zeigeErgebnis() {
 
 function beendeRunde() {
   runde = null;
+  clearTimeout(sprechZeit);
   window.speechSynthesis?.cancel();
   $('runde').hidden = true;
   $('r-buehne').replaceChildren();

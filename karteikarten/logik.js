@@ -28,6 +28,33 @@ export function suche(karten, text) {
   );
 }
 
+/* ---------- Gesprochenes Wort prüfen ---------- */
+
+const EINER = ['', 'bir', 'iki', 'üç', 'dört', 'beş', 'altı', 'yedi', 'sekiz', 'dokuz'];
+const ZEHNER = ['', 'on', 'yirmi', 'otuz', 'kırk', 'elli', 'altmış', 'yetmiş', 'seksen', 'doksan'];
+
+/** Zahl als türkisches Wort, denn die Erkennung schreibt „iki“ oft als „2“. */
+function zahlwort(ziffern) {
+  const n = Number(ziffern);
+  if (n === 0) return 'sıfır';
+  if (n > 9999) return ziffern;
+  const t = Math.floor(n / 1000), h = Math.floor(n / 100) % 10;
+  return (t ? (t > 1 ? EINER[t] : '') + 'bin' : '') + (h ? (h > 1 ? EINER[h] : '') + 'yüz' : '') +
+    ZEHNER[Math.floor(n / 10) % 10] + EINER[n % 10];
+}
+
+// Satzzeichen, Leerzeichen und Dächer (â, î, û) hört man nicht.
+const lautform = (s) =>
+  kleinTr(s).replace(/\d+/g, zahlwort).replace(/â/g, 'a').replace(/î/g, 'i').replace(/û/g, 'u')
+    .replace(/[^\p{L}]/gu, '');
+
+/** Stimmt das Gehörte mit der Karte überein? Bei „a / b“ genügt eine der Varianten. */
+export function klingtGleich(gehoert, tr) {
+  const ohneKlammern = tr.replace(/\([^)]*\)/g, ' ');
+  const ziele = [tr, ohneKlammern, ...ohneKlammern.split(/[\/,;]/)].map(lautform).filter(Boolean);
+  return ziele.includes(lautform(gehoert));
+}
+
 /* ---------- Datum (Kalendertage in Ortszeit, als JJJJ-MM-TT) ---------- */
 
 export function heute(d = new Date()) {
