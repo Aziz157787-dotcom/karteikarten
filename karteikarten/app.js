@@ -1,5 +1,6 @@
 import * as L from './logik.js';
 import * as DB from './db.js';
+import * as S from './stimme.js';
 
 const $ = (id) => document.getElementById(id);
 let karten = [];      // alle Karten im Arbeitsspeicher, IndexedDB ist die Quelle
@@ -300,7 +301,51 @@ function tonart(typ) {
   try { if (navigator.audioSession) navigator.audioSession.type = typ; } catch { /* egal */ }
 }
 
-function liesVor(text) {
+let quelle = null;    // gerade laufende Aufnahme
+let vorleseNr = 0;    // macht ältere, noch ladende Wünsche ungültig
+
+function stoppeVorlesen() {
+  vorleseNr++;
+  clearTimeout(sprechZeit);
+  aeusserung = null;
+  const synth = window.speechSynthesis;
+  if (synth?.speaking || synth?.pending) synth.cancel(); // unnötiges cancel() kann Safari die nächste Ausgabe kosten
+  if (quelle) { quelle.onended = null; quelle.stop(); quelle = null; tonart('auto'); }
+}
+
+const schluessel = () => gemerkt('google');
+const sprecher = () => gemerkt('sprecher') ?? 'Aoede';
+
+/** Liest mit der Google-Stimme vor, sonst mit der Stimme des Geräts. Ergibt true bei Google. */
+async function liesVor(text) {
+  if (hoert) return false; // nicht ins offene Mikrofon sprechen
+  if (!schluessel()) { liesVorGeraet(text); return false; }
+  stoppeVorlesen();
+  const nr = vorleseNr;
+  bereiteTonVor();
+  try {
+    const daten = await S.holeAufnahme(text, schluessel(), sprecher());
+    const ton = await tonKontext.decodeAudioData(daten.slice(0));
+    if (nr !== vorleseNr || hoert) return false;
+    tonart('playback');
+    await tonKontext.resume();
+    if (nr !== vorleseNr || hoert) return false;
+    quelle = tonKontext.createBufferSource();
+    quelle.buffer = ton;
+    quelle.connect(tonKontext.destination);
+    quelle.onended = () => { quelle = null; if (!hoert) tonart('auto'); };
+    quelle.start();
+    return true;
+  } catch (e) {
+    console.warn('Google-Stimme nicht verfügbar', e);
+    if (nr !== vorleseNr || hoert) return false;
+    liesVorGeraet(text); // zum Beispiel ohne Internet
+    if (e instanceof S.StimmeFehler) melde(e.message, 8000);
+    return false;
+  }
+}
+
+function liesVorGeraet(text) {
   const synth = window.speechSynthesis;
   if (!synth) return melde('Vorlesen wird hier nicht unterstützt.');
   if (hoert) return; // nicht ins offene Mikrofon sprechen
@@ -503,9 +548,7 @@ function pruefeAussprache() {
     }
   };
 
-  clearTimeout(sprechZeit);
-  aeusserung = null;
-  window.speechSynthesis?.cancel();
+  stoppeVorlesen();
   if (gemerkt('ansage') === '1' && window.speechSynthesis) {
     zeigeSprechen('Gleich sprechen …');
     const ansage = new SpeechSynthesisUtterance('Dinliyorum'); // „Ich höre zu“
@@ -588,6 +631,9 @@ function zeigeKarte() {
     if (e.target === karte && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); drehe(); }
   };
   $('r-buehne').replaceChildren(karte);
+  stoppeVorlesen();
+  // Aufnahme schon jetzt holen, damit „Vorlesen“ sofort startet.
+  if (schluessel()) S.holeAufnahme(k.tr, schluessel(), sprecher()).catch(() => {});
   faerbe('');
   karte.focus({ preventScroll: true });
 }
@@ -650,9 +696,8 @@ function zeigeErgebnis() {
 
 function beendeRunde() {
   runde = null;
-  clearTimeout(sprechZeit);
   clearTimeout(weiterZeit);
-  window.speechSynthesis?.cancel();
+  stoppeVorlesen();
   $('runde').hidden = true;
   $('r-buehne').replaceChildren();
   document.querySelector('main').inert = document.querySelector('.leiste').inert = false;
@@ -660,9 +705,58 @@ function beendeRunde() {
 }
 $('r-ende').onclick = beendeRunde; // jede Antwort ist schon gespeichert
 
+/* ---------- Mehr: Stimme ---------- */
+
+const PROBE = 'Merhaba! Bugün hava çok güzel.';
+
+async function zeigeStimme() {
+  const an = Boolean(schluessel());
+  $('s-form').hidden = an;
+  $('s-aktiv').hidden = !an;
+  $('s-stimme').value = sprecher();
+  $('s-stand').textContent = an ? 'Die natürliche Google-Stimme ist aktiv.'
+    : 'Zurzeit spricht die einfache Stimme des iPhones. Mit einem Google-Schlüssel klingt es natürlicher.';
+  if (!an) return;
+  const n = await S.zaehleAufnahmen().catch(() => 0);
+  $('s-stand').textContent = `Die natürliche Google-Stimme ist aktiv. ${anzahl(n, 'Aufnahme', 'Aufnahmen')} gespeichert.`;
+}
+
+$('s-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const wert = $('s-schluessel').value.replace(/\s/g, '');
+  if (!wert) return melde('Bitte zuerst den Schlüssel einfügen.');
+  bereiteTonVor();
+  $('s-speichern').disabled = true;
+  try {
+    await S.holeAufnahme(PROBE, wert, sprecher()); // erst prüfen, dann merken
+    merke('google', wert);
+    $('s-schluessel').value = '';
+    await liesVor(PROBE);
+    melde('Die Google-Stimme ist eingerichtet.');
+  } catch (fehler) {
+    await frage('Das hat nicht geklappt', fehler instanceof S.StimmeFehler ? fehler.message : 'Google ist nicht erreichbar. Prüfe deine Internetverbindung.', [[null, 'OK', 'haupt']]);
+  } finally {
+    $('s-speichern').disabled = false;
+    zeigeStimme();
+  }
+};
+$('s-stimme').onchange = async () => { merke('sprecher', $('s-stimme').value); await liesVor(PROBE); zeigeStimme(); };
+$('s-test').onclick = () => liesVor(PROBE);
+$('s-leeren').onclick = async () => {
+  if (!(await frage('Aufnahmen neu laden?', 'Alle gespeicherten Aufnahmen werden gelöscht und beim nächsten Vorlesen neu von Google geholt. Deine Karten bleiben.', [[true, 'Neu laden', 'haupt'], [null, 'Abbrechen']]))) return;
+  await S.loescheAufnahmen().catch(speicherFehler);
+  zeigeStimme();
+};
+$('s-weg').onclick = async () => {
+  if (!(await frage('Schlüssel entfernen?', 'Danach spricht wieder die einfache Stimme des iPhones.', [[true, 'Entfernen', 'gefahr'], [null, 'Abbrechen']]))) return;
+  try { localStorage.removeItem('tk-google'); } catch { /* egal */ }
+  zeigeStimme();
+};
+
 /* ---------- Backup ---------- */
 
 function zeigeBackup() {
+  zeigeStimme();
   const letztes = gemerkt('backup');
   $('letztes').textContent = `${anzahl(karten.length)} in der App. ` + (letztes
     ? `Letzter Export: ${new Date(letztes).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' })}.`

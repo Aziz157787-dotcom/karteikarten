@@ -82,6 +82,9 @@ input[type=text], input[type=search], textarea {
   background: var(--flaeche); border: 2px solid var(--linie); border-radius: 14px; -webkit-appearance: none; appearance: none;
 }
 input:focus, textarea:focus { outline: none; border-color: var(--akzent); }
+.feldname { display: block; font-size: 15px; font-weight: 600; margin: 0 0 5px; }
+select { display: block; width: 100%; min-height: 52px; padding: 11px 14px; margin: 0 0 12px; font: inherit; font-size: 18px; color: inherit;
+  background: var(--flaeche); border: 2px solid var(--linie); border-radius: 14px; }
 textarea { resize: vertical; line-height: 1.5; }
 ::placeholder { color: var(--leise); opacity: .8; }
 .tasten { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin: -4px 0 14px; }

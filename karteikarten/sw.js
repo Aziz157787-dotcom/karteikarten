@@ -1,11 +1,11 @@
 // Service Worker: macht die App offline nutzbar.
 // Nach jeder Änderung an den Dateien diese Nummer erhöhen, sonst bleibt die alte Version aktiv.
-const VERSION = 4;
+const VERSION = 5;
 
 const PREFIX = 'tuerkisch-karteikarten-';
 const CACHE = PREFIX + VERSION;
 const DATEIEN = [
-  './index.html', './style.css', './app.js', './logik.js', './db.js',
+  './index.html', './style.css', './app.js', './logik.js', './db.js', './stimme.js',
   './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './icon-maskable.png',
 ];
 

@@ -101,9 +101,34 @@
     </form>
   </section>
 
-  <!-- Backup -->
+  <!-- Mehr: Stimme und Backup -->
   <section id="v-backup" class="ansicht" hidden>
-    <h1>Backup</h1>
+    <h1>Mehr</h1>
+
+    <h2>Stimme</h2>
+    <p id="s-stand"></p>
+    <form id="s-form" autocomplete="off">
+      <label for="s-schluessel">Google-Schlüssel</label>
+      <input id="s-schluessel" type="text" enterkeyhint="done" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
+      <p class="klein-text">Er bleibt nur auf diesem Gerät und kommt nicht ins Backup.</p>
+      <button class="knopf haupt" id="s-speichern">Speichern und testen</button>
+    </form>
+    <div id="s-aktiv" hidden>
+      <label for="s-stimme" class="feldname">Sprecher</label>
+      <select id="s-stimme">
+        <option value="Aoede">Frau 1 (Aoede)</option>
+        <option value="Kore">Frau 2 (Kore)</option>
+        <option value="Leda">Frau 3 (Leda)</option>
+        <option value="Charon">Mann 1 (Charon)</option>
+        <option value="Puck">Mann 2 (Puck)</option>
+        <option value="Orus">Mann 3 (Orus)</option>
+      </select>
+      <button class="knopf" id="s-test">Stimme anhören</button>
+      <button class="knopf" id="s-leeren">Aufnahmen neu laden</button>
+      <button class="knopf gefahr" id="s-weg">Schlüssel entfernen</button>
+    </div>
+
+    <h2>Backup</h2>
     <p>Deine Karten liegen nur auf diesem Gerät. Sichere sie regelmäßig als Datei, zum Beispiel in iCloud Drive.</p>
     <p id="letztes" class="klein-text"></p>
     <button id="export" class="knopf haupt">Karten exportieren</button>
@@ -116,7 +141,7 @@
   <button data-ansicht="start"><svg viewBox="0 0 24 24"><rect x="7" y="3" width="13" height="16" rx="2.5"/><path d="M4 7v11.5A2.5 2.5 0 0 0 6.5 21H15"/></svg>Lernen</button>
   <button data-ansicht="karten"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>Karten</button>
   <button data-ansicht="neu"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Neu</button>
-  <button data-ansicht="backup"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 20h14"/></svg>Backup</button>
+  <button data-ansicht="backup"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="4"/></svg>Mehr</button>
 </nav>
 
 <!-- Lernrunde -->
