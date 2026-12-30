@@ -370,7 +370,12 @@ const SPRECH_FEHLER = {
   network: 'Die Spracherkennung braucht eine Internetverbindung.',
 };
 
-/* Heller Zweiklang, direkt erzeugt – braucht keine Tondatei. */
+/* Töne werden direkt erzeugt und brauchen keine Dateien. Je Note: [Hertz, Beginn, Dauer] in Sekunden. */
+const TOENE = {
+  gut: { form: 'sine', noten: [[1046.5, 0, 0.7], [1568, 0.09, 0.7]] },         // helles Bling
+  orange: { form: 'triangle', noten: [[587.3, 0, 0.16], [587.3, 0.18, 0.22]] }, // kurzer Doppelton
+  rot: { form: 'triangle', noten: [[440, 0, 0.25], [329.6, 0.2, 0.55]] },       // tief und absteigend
+};
 let tonKontext;
 function bereiteTonVor() { // muss direkt beim Antippen passieren, sonst bleibt iOS stumm
   try {
@@ -378,20 +383,22 @@ function bereiteTonVor() { // muss direkt beim Antippen passieren, sonst bleibt 
     tonKontext.resume();
   } catch { /* dann ohne Ton */ }
 }
-async function bling() {
+async function spieleTon(name) {
   try {
     await tonKontext.resume();
     const t = tonKontext.currentTime;
-    for (const [hertz, start] of [[1046.5, 0], [1568, 0.09]]) {
+    const { form, noten } = TOENE[name];
+    for (const [hertz, start, dauer] of noten) {
       const ton = tonKontext.createOscillator();
       const laut = tonKontext.createGain();
+      ton.type = form;
       ton.frequency.value = hertz;
       laut.gain.setValueAtTime(0.0001, t + start);
       laut.gain.exponentialRampToValueAtTime(0.35, t + start + 0.01);
-      laut.gain.exponentialRampToValueAtTime(0.0001, t + start + 0.7);
+      laut.gain.exponentialRampToValueAtTime(0.0001, t + start + dauer);
       ton.connect(laut).connect(tonKontext.destination);
       ton.start(t + start);
-      ton.stop(t + start + 0.75);
+      ton.stop(t + start + dauer + 0.05);
     }
   } catch { /* dann ohne Ton */ }
 }
@@ -409,7 +416,7 @@ function faerbe(farbe, status = '') {
 /** Richtig gesprochen: grün, Bling, als gewusst speichern und von selbst weiter. */
 async function sprachRichtig(eintrag, treffer) {
   if (!(await trageEin(eintrag, true))) return;
-  bling();
+  spieleTon('gut');
   faerbe('gut');
   zeigeSprechen(`Richtig: ${treffer}`, 'ja');
   $('r-sprechen').disabled = true;
@@ -422,10 +429,12 @@ async function sprachFalsch(eintrag, gehoert) {
   eintrag.versuche = (eintrag.versuche ?? 0) + 1;
   const status = `Verstanden: „${gehoert}“`;
   if (eintrag.versuche < VERSUCHE) {
+    spieleTon('orange');
     faerbe('orange', `${status} (Versuch ${eintrag.versuche} von ${VERSUCHE})`);
     return zeigeSprechen('Nochmal versuchen', 'nochmal');
   }
   if (!(await trageEin(eintrag, false))) return zeigeSprechen('Nochmal versuchen', 'nochmal');
+  spieleTon('rot');
   faerbe('rot', `${status}. Nicht gewusst`);
   eintrag.aufdecken();
   $('r-sprechen').hidden = true;
@@ -474,6 +483,7 @@ function pruefeAussprache() {
     if (richtig) return zeigeSprechen(); // Speichern hat nicht geklappt
     if (gehoert) return sprachFalsch(eintrag, gehoert);
     // Gar nichts angekommen: nochmal, aber nicht als Fehlversuch zählen.
+    spieleTon('orange');
     faerbe('orange', 'Ich habe nichts gehört');
     zeigeSprechen('Nochmal versuchen', 'nochmal');
     if (SPRECH_FEHLER[fehler]) melde(SPRECH_FEHLER[fehler], 7000);
